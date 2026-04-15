@@ -1,8 +1,12 @@
 {
   "type": "module",
   "scripts": {
-    "dev": "bun run --watch src/index.ts",
-    "check": "oxlint --type-aware --type-check --report-unused-disable-directives --fix . && oxfmt --write ."
+    "check": "oxlint --type-aware --type-check --report-unused-disable-directives --fix . && oxfmt --write .",
+    "dev": "bun run --watch src/index.ts"
+  },
+  "dependencies": {
+    "commander": "^14.0.3",
+    "ts-morph": "^28.0.0"
   },
   "devDependencies": {
     "@types/bun": "latest",
