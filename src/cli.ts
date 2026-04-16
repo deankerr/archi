@@ -3,8 +3,8 @@ import path from 'node:path'
 
 import { Command } from 'commander'
 
+import { buildCytoInput, renderCytoHtml } from './cyto'
 import { extractProject } from './extract'
-import { generateHtml } from './visualize'
 
 type CommandOptions = {
   out?: string
@@ -38,30 +38,44 @@ function resolveTsconfigPath(projectPath: string, tsconfigOption?: string): stri
   return path.resolve(projectPath, 'tsconfig.json')
 }
 
-function resolveVisualizeOutputPath(projectPath: string, outputPath?: string): string {
+function resolveCytoOutputPath(projectPath: string, outputPath?: string): string {
   if (outputPath !== undefined && outputPath !== '') {
     return outputPath
   }
 
-  return `./${resolveProjectName(projectPath)}-graph.html`
+  return `./output/${resolveProjectName(projectPath)}-cyto.html`
 }
 
-async function extractAction(projectPath: string, options: CommandOptions): Promise<void> {
-  const resolvedProjectPath = resolveProjectPath(projectPath)
-  const tsconfigPath = resolveTsconfigPath(resolvedProjectPath, options.tsconfig)
-  const output = extractProject(tsconfigPath)
-  const json = JSON.stringify(output, null, 2)
+function resolveJsonOutputPath(projectPath: string, outputPath?: string): string {
+  if (outputPath !== undefined && outputPath !== '') {
+    return outputPath
+  }
 
-  await writeOutput(json, options.out)
+  return `./output/${resolveProjectName(projectPath)}-cyto.json`
 }
 
-async function visualizeAction(projectPath: string, options: CommandOptions): Promise<void> {
+function createCytoInputForProject(projectPath: string, options: CommandOptions) {
   const resolvedProjectPath = resolveProjectPath(projectPath)
   const projectName = resolveProjectName(resolvedProjectPath)
   const tsconfigPath = resolveTsconfigPath(resolvedProjectPath, options.tsconfig)
-  const output = extractProject(tsconfigPath)
-  const html = generateHtml(output, projectName)
-  const outputPath = resolveVisualizeOutputPath(resolvedProjectPath, options.out)
+
+  return buildCytoInput(extractProject(tsconfigPath), projectName)
+}
+
+async function jsonAction(projectPath: string, options: CommandOptions): Promise<void> {
+  const resolvedProjectPath = resolveProjectPath(projectPath)
+  const cytoInput = createCytoInputForProject(resolvedProjectPath, options)
+  const json = JSON.stringify(cytoInput, null, 2)
+  const outputPath = resolveJsonOutputPath(resolvedProjectPath, options.out)
+
+  await writeOutput(json, outputPath)
+}
+
+async function cytoAction(projectPath: string, options: CommandOptions): Promise<void> {
+  const resolvedProjectPath = resolveProjectPath(projectPath)
+  const cytoInput = createCytoInputForProject(resolvedProjectPath, options)
+  const html = await renderCytoHtml(cytoInput)
+  const outputPath = resolveCytoOutputPath(resolvedProjectPath, options.out)
 
   await writeOutput(html, outputPath)
 }
@@ -72,18 +86,18 @@ function createProgram(): Command {
   program.name('archi')
 
   program
-    .command('extract')
+    .command('json')
     .argument('<project-path>')
     .option('--tsconfig <path>', 'path to tsconfig.json (default: <project-path>/tsconfig.json)')
-    .option('--out <path>', 'write JSON to file instead of stdout')
-    .action(extractAction)
+    .option('--out <path>', 'write JSON to file (default: ./output/<project-name>-cyto.json)')
+    .action(jsonAction)
 
   program
-    .command('visualize')
+    .command('cyto')
     .argument('<project-path>')
     .option('--tsconfig <path>', 'path to tsconfig.json (default: <project-path>/tsconfig.json)')
-    .option('--out <path>', 'write HTML to file (default: ./<project-name>-graph.html)')
-    .action(visualizeAction)
+    .option('--out <path>', 'write HTML to file (default: ./output/<project-name>-cyto.html)')
+    .action(cytoAction)
 
   return program
 }

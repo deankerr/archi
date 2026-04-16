@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>__ARCHI_TITLE__ dependency graph</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --background: #0d1117;
+        --panel: rgba(13, 17, 23, 0.88);
+        --panel-border: #30363d;
+        --muted: #8b949e;
+        --text: #e6edf3;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--background);
+        color: var(--text);
+        font-family:
+          ui-sans-serif,
+          system-ui,
+          -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          sans-serif;
+      }
+
+      #app {
+        position: relative;
+        width: 100%;
+        height: 100%;
+      }
+
+      #chrome {
+        position: absolute;
+        top: 16px;
+        left: 16px;
+        z-index: 10;
+        padding: 10px 12px;
+        border: 1px solid var(--panel-border);
+        border-radius: 10px;
+        background: var(--panel);
+        backdrop-filter: blur(8px);
+        box-shadow: 0 10px 30px rgba(1, 4, 9, 0.28);
+      }
+
+      #title {
+        font-size: 14px;
+        font-weight: 600;
+        line-height: 1.2;
+        color: var(--text);
+      }
+
+      #meta {
+        margin-top: 4px;
+        font-size: 12px;
+        line-height: 1.2;
+        color: var(--muted);
+      }
+
+      #cy {
+        width: 100%;
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <div id="chrome">
+        <div id="title"></div>
+        <div id="meta"></div>
+      </div>
+      <div id="cy"></div>
+    </div>
+
+    <script id="archi-cyto-input" type="application/json">
+      __ARCHI_INPUT_JSON__
+    </script>
+    <script src="https://unpkg.com/cytoscape@3.31.0/dist/cytoscape.min.js"></script>
+    <script src="https://unpkg.com/dagre@0.8.5/dist/dagre.min.js"></script>
+    <script src="https://unpkg.com/cytoscape-dagre@2.5.0/cytoscape-dagre.js"></script>
+    <script>
+      const CYTO_LAYOUT = {
+        animate: false,
+        edgeSep: 20,
+        name: 'dagre',
+        nodeSep: 12,
+        padding: 12,
+        rankDir: 'LR',
+        rankSep: 20,
+      }
+
+      const CYTO_STYLE = [
+        {
+          selector: 'core',
+          style: {
+            'active-bg-color': '#30363d',
+            'active-bg-opacity': 0.24,
+            'selection-box-border-color': '#6e7681',
+            'selection-box-color': '#30363d',
+            'selection-box-opacity': 0.16,
+          },
+        },
+        {
+          selector: 'node',
+          style: {
+            'background-color': '#1c2128',
+            'border-color': '#373e47',
+            'border-width': 1,
+            color: '#e6edf3',
+            'font-family':
+              'ui-monospace, SFMono-Regular, SF Mono, Menlo, Monaco, Consolas, Liberation Mono, monospace',
+            'font-size': 10,
+            'line-height': 1.35,
+            label: 'data(label)',
+            opacity: 1,
+            shape: 'round-rectangle',
+          },
+        },
+        {
+          selector: 'node[type = "file"]',
+          style: {
+            'font-size': 11,
+            'line-height': 17 / 11,
+            height: 'data(height)',
+            padding: 0,
+            'text-halign': 'center',
+            'text-max-width': 9999,
+            'text-valign': 'center',
+            'text-wrap': 'wrap',
+            width: 'data(width)',
+          },
+        },
+        {
+          selector: 'node[type = "directory"]',
+          style: {
+            'background-color': '#161b22',
+            'border-color': '#30363d',
+            color: '#e6edf3',
+            'font-family':
+              'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+            'font-size': 11,
+            'font-weight': 600,
+            'min-height': 120,
+            'min-width': 160,
+            padding: 24,
+            'text-halign': 'center',
+            'text-margin-x': 0,
+            'text-margin-y': 10,
+            'text-valign': 'top',
+          },
+        },
+        {
+          selector: 'node[type = "external"]',
+          style: {
+            'background-color': '#161b22',
+            'border-color': '#6e4c2a',
+            color: '#c07a3d',
+            'font-family':
+              'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+            'font-size': 11,
+            'font-weight': 600,
+            height: 46,
+            padding: 14,
+            'text-halign': 'center',
+            'text-margin-x': 0,
+            'text-margin-y': 0,
+            'text-max-width': 220,
+            'text-valign': 'center',
+            width: 160,
+          },
+        },
+        {
+          selector: 'edge',
+          style: {
+            'arrow-scale': 0.8,
+            'curve-style': 'bezier',
+            'line-color': '#3d4a5c',
+            opacity: 1,
+            'source-endpoint': 'outside-to-node',
+            'target-arrow-color': '#3d4a5c',
+            'target-arrow-shape': 'triangle',
+            'target-endpoint': 'outside-to-node',
+            width: 1.2,
+          },
+        },
+        {
+          selector: 'edge[edgeKind = "type-only"]',
+          style: {
+            'line-color': '#2a3340',
+            'line-dash-pattern': [5, 4],
+            'line-style': 'dashed',
+            'target-arrow-color': '#2a3340',
+            width: 1,
+          },
+        },
+        {
+          selector: '.dimmed',
+          style: {
+            opacity: 0.15,
+          },
+        },
+        {
+          selector: '.highlighted',
+          style: {
+            opacity: 1,
+          },
+        },
+      ]
+
+      const inputElement = document.getElementById('archi-cyto-input')
+      if (inputElement === null) {
+        throw new Error('Missing cyto input payload.')
+      }
+
+      const input = JSON.parse(inputElement.textContent ?? 'null')
+      const titleElement = document.getElementById('title')
+      const metaElement = document.getElementById('meta')
+
+      if (titleElement !== null) {
+        titleElement.textContent = input.projectName
+      }
+
+      if (metaElement !== null) {
+        metaElement.textContent =
+          String(input.summary.fileCount) + ' file' + (input.summary.fileCount === 1 ? '' : 's')
+      }
+
+      const cy = cytoscape({
+        container: document.getElementById('cy'),
+        elements: [...input.elements.nodes, ...input.elements.edges],
+        layout: CYTO_LAYOUT,
+        maxZoom: 3,
+        minZoom: 0.1,
+        style: CYTO_STYLE,
+        userPanningEnabled: true,
+        userZoomingEnabled: true,
+      })
+
+      function clearHighlight() {
+        cy.elements().removeClass('dimmed').removeClass('highlighted')
+      }
+
+      cy.on('mouseover', 'node[type = "file"]', (event) => {
+        const hoveredNode = event.target
+        const connectedEdges = hoveredNode.connectedEdges()
+        const connectedNodes = connectedEdges.connectedNodes().union(hoveredNode)
+        const visibleNeighborhood = connectedNodes.union(connectedNodes.ancestors())
+
+        cy.elements().addClass('dimmed')
+        connectedEdges.removeClass('dimmed').addClass('highlighted')
+        visibleNeighborhood.removeClass('dimmed').addClass('highlighted')
+      })
+
+      cy.on('mouseout', 'node[type = "file"]', clearHighlight)
+
+      const layout = cy.layout(CYTO_LAYOUT)
+      layout.on('layoutstop', () => {
+        cy.fit(undefined, 48)
+      })
+      layout.run()
+    </script>
+  </body>
+</html>

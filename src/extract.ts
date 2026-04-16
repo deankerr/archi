@@ -21,9 +21,16 @@ type FileImport = {
   isTypeOnly: boolean
 }
 
+type FileReExport = {
+  from: string
+  names: string[]
+  isTypeOnly: boolean
+}
+
 type FileMetadata = {
   exports: FileExport[]
   imports: FileImport[]
+  reExports: FileReExport[]
   path: string
 }
 
@@ -208,6 +215,50 @@ function extractImports(sourceFile: SourceFile): FileImport[] {
   })
 }
 
+function extractReExports(sourceFile: SourceFile): FileReExport[] {
+  const reExports: FileReExport[] = []
+
+  for (const exportDeclaration of sourceFile.getExportDeclarations()) {
+    const moduleSpecifier = exportDeclaration.getModuleSpecifierValue()
+    if (moduleSpecifier === undefined) {
+      continue
+    }
+
+    const isTypeOnly = exportDeclaration.isTypeOnly()
+
+    if (exportDeclaration.isNamespaceExport()) {
+      reExports.push({
+        from: moduleSpecifier,
+        isTypeOnly,
+        names: ['*'],
+      })
+      continue
+    }
+
+    const namedExports = exportDeclaration.getNamedExports()
+    const names = namedExports.map(
+      (exportSpecifier) => exportSpecifier.getAliasNode()?.getText() ?? exportSpecifier.getName(),
+    )
+
+    if (names.length > 0) {
+      reExports.push({
+        from: moduleSpecifier,
+        isTypeOnly,
+        names,
+      })
+      continue
+    }
+
+    reExports.push({
+      from: moduleSpecifier,
+      isTypeOnly,
+      names: ['*'],
+    })
+  }
+
+  return reExports
+}
+
 export function extractProject(tsconfigPath: string): ExtractOutput {
   const projectRoot = path.dirname(tsconfigPath)
   const project = new Project({
@@ -225,6 +276,7 @@ export function extractProject(tsconfigPath: string): ExtractOutput {
         exports: extractExports(sourceFile),
         imports: extractImports(sourceFile),
         path: relativePath,
+        reExports: extractReExports(sourceFile),
       }
 
       return [relativePath, fileMetadata] as const
