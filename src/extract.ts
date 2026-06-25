@@ -1,7 +1,8 @@
+import { builtinModules } from 'node:module'
 import path from 'node:path'
 
 import { Node, Project, Scope, SyntaxKind, VariableDeclarationKind } from 'ts-morph'
-import type { ClassDeclaration, SourceFile } from 'ts-morph'
+import type { SourceFile } from 'ts-morph'
 
 type ExportKind = 'class' | 'function' | 'type' | 'interface' | 'const' | 'enum' | 'other'
 
@@ -12,33 +13,54 @@ type FileExport = {
   extends?: string
   implements?: string[]
   methods?: string[]
-  eventMap?: string
 }
 
-type FileImport = {
-  from: string
+type ImportCategory = 'builtin' | 'external' | 'internal'
+
+type ResolvedImport = {
+  specifier: string
+  resolvedTo?: string
+  category: ImportCategory
   names: string[]
   isTypeOnly: boolean
 }
 
-type FileReExport = {
-  from: string
+type ResolvedReExport = {
+  specifier: string
+  resolvedTo?: string
+  category: ImportCategory
   names: string[]
   isTypeOnly: boolean
 }
 
 type FileMetadata = {
-  exports: FileExport[]
-  imports: FileImport[]
-  reExports: FileReExport[]
   path: string
+  exports: FileExport[]
+  imports: ResolvedImport[]
+  reExports: ResolvedReExport[]
+}
+
+type DirectoryNode = {
+  path: string
+  name: string
+}
+
+type ExternalDependency = {
+  name: string
+  isBuiltin: boolean
 }
 
 export type ExtractOutput = {
   files: Record<string, FileMetadata>
+  directories: DirectoryNode[]
+  externalDependencies: ExternalDependency[]
 }
 
 const TEST_FILE_PATTERN = /\.test\.(?:[cm]?ts|tsx)$/
+const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']
+const BUILTIN_MODULE_SET = new Set(
+  [...new Set(builtinModules)].map((name) => (name.startsWith('node:') ? name.slice(5) : name)),
+)
 
 function toPosixPath(filePath: string): string {
   return filePath.split(path.sep).join(path.posix.sep)
@@ -61,21 +83,6 @@ function isPublicMethod(methodDeclaration: Node): boolean {
 
   const scope = methodDeclaration.getScope()
   return scope === Scope.Public || scope === undefined
-}
-
-function getEventMap(classDeclaration: ClassDeclaration): string | undefined {
-  const extendsClause = classDeclaration.getExtends()
-  if (!extendsClause) {
-    return undefined
-  }
-
-  const expressionText = extendsClause.getExpression().getText()
-  if (expressionText !== 'EventEmitter' && !expressionText.endsWith('.EventEmitter')) {
-    return undefined
-  }
-
-  const typeArguments = extendsClause.getTypeArguments()
-  return typeArguments[0]?.getText()
 }
 
 function getExportKind(declaration: Node): ExportKind {
@@ -129,6 +136,89 @@ function isTypeOnlyExport(sourceFile: SourceFile, exportName: string, declaratio
   return hasTypeOnlyExportDeclaration
 }
 
+function categorizeSpecifier(specifier: string): ImportCategory | undefined {
+  if (
+    specifier === '' ||
+    specifier.startsWith('.') ||
+    specifier.startsWith('/') ||
+    specifier.startsWith('#')
+  ) {
+    return 'internal'
+  }
+
+  const normalizedName = specifier.startsWith('node:') ? specifier.slice(5) : specifier
+  if (BUILTIN_MODULE_SET.has(normalizedName)) {
+    return 'builtin'
+  }
+
+  return 'external'
+}
+
+function getExternalDependencyName(specifier: string): string | undefined {
+  const category = categorizeSpecifier(specifier)
+  if (category === 'internal' || category === undefined) {
+    return undefined
+  }
+
+  if (category === 'builtin') {
+    const normalizedName = specifier.startsWith('node:') ? specifier.slice(5) : specifier
+    return `node:${normalizedName}`
+  }
+
+  if (specifier.startsWith('@')) {
+    const [scope, packageName] = specifier.split('/')
+    if (scope !== undefined && scope !== '' && packageName !== undefined && packageName !== '') {
+      return `${scope}/${packageName}`
+    }
+
+    return specifier
+  }
+
+  const [packageName] = specifier.split('/')
+  return packageName
+}
+
+function getResolutionCandidates(resolvedSpecifierPath: string): string[] {
+  const extension = path.posix.extname(resolvedSpecifierPath)
+  const candidates = new Set([resolvedSpecifierPath])
+
+  if (extension === '') {
+    for (const candidateExtension of SOURCE_EXTENSIONS) {
+      candidates.add(`${resolvedSpecifierPath}${candidateExtension}`)
+      candidates.add(path.posix.join(resolvedSpecifierPath, `index${candidateExtension}`))
+    }
+
+    return [...candidates]
+  }
+
+  const withoutExtension = resolvedSpecifierPath.slice(0, -extension.length)
+  for (const candidateExtension of SOURCE_EXTENSIONS) {
+    candidates.add(`${withoutExtension}${candidateExtension}`)
+  }
+
+  return [...candidates]
+}
+
+function resolveInternalImport(
+  sourcePath: string,
+  specifier: string,
+  filePathSet: ReadonlySet<string>,
+): string | undefined {
+  if (!specifier.startsWith('.')) {
+    return undefined
+  }
+
+  const basePath = path.posix.normalize(path.posix.join(path.posix.dirname(sourcePath), specifier))
+
+  for (const candidatePath of getResolutionCandidates(basePath)) {
+    if (filePathSet.has(candidatePath)) {
+      return candidatePath
+    }
+  }
+
+  return undefined
+}
+
 function extractExports(sourceFile: SourceFile): FileExport[] {
   const exportedDeclarations = sourceFile.getExportedDeclarations()
   const exports: FileExport[] = []
@@ -167,11 +257,6 @@ function extractExports(sourceFile: SourceFile): FileExport[] {
           .getImplements()
           .map((implementsClause) => implementsClause.getText())
         exportInfo.methods = methods
-
-        const eventMap = getEventMap(declaration)
-        if (eventMap !== undefined && eventMap !== '') {
-          exportInfo.eventMap = eventMap
-        }
       }
 
       exports.push(exportInfo)
@@ -182,8 +267,13 @@ function extractExports(sourceFile: SourceFile): FileExport[] {
   return exports
 }
 
-function extractImports(sourceFile: SourceFile): FileImport[] {
+function extractImports(
+  sourceFile: SourceFile,
+  filePath: string,
+  filePathSet: ReadonlySet<string>,
+): ResolvedImport[] {
   return sourceFile.getImportDeclarations().map((importDeclaration) => {
+    const specifier = importDeclaration.getModuleSpecifierValue()
     const names: string[] = []
 
     const defaultImport = importDeclaration.getDefaultImport()
@@ -207,30 +297,48 @@ function extractImports(sourceFile: SourceFile): FileImport[] {
         !defaultImport &&
         !namespaceImport)
 
+    const category = categorizeSpecifier(specifier) ?? 'external'
+    const resolvedTo =
+      category === 'internal' ? resolveInternalImport(filePath, specifier, filePathSet) : undefined
+
     return {
-      from: importDeclaration.getModuleSpecifierValue(),
+      category,
       isTypeOnly,
       names,
+      resolvedTo,
+      specifier,
     }
   })
 }
 
-function extractReExports(sourceFile: SourceFile): FileReExport[] {
-  const reExports: FileReExport[] = []
+function extractReExports(
+  sourceFile: SourceFile,
+  filePath: string,
+  filePathSet: ReadonlySet<string>,
+): ResolvedReExport[] {
+  const reExports: ResolvedReExport[] = []
 
   for (const exportDeclaration of sourceFile.getExportDeclarations()) {
-    const moduleSpecifier = exportDeclaration.getModuleSpecifierValue()
-    if (moduleSpecifier === undefined) {
+    const specifier = exportDeclaration.getModuleSpecifierValue()
+    if (specifier === undefined) {
       continue
     }
 
     const isTypeOnly = exportDeclaration.isTypeOnly()
 
     if (exportDeclaration.isNamespaceExport()) {
+      const category = categorizeSpecifier(specifier) ?? 'external'
+      const resolvedTo =
+        category === 'internal'
+          ? resolveInternalImport(filePath, specifier, filePathSet)
+          : undefined
+
       reExports.push({
-        from: moduleSpecifier,
+        category,
         isTypeOnly,
         names: ['*'],
+        resolvedTo,
+        specifier,
       })
       continue
     }
@@ -241,22 +349,103 @@ function extractReExports(sourceFile: SourceFile): FileReExport[] {
     )
 
     if (names.length > 0) {
+      const category = categorizeSpecifier(specifier) ?? 'external'
+      const resolvedTo =
+        category === 'internal'
+          ? resolveInternalImport(filePath, specifier, filePathSet)
+          : undefined
+
       reExports.push({
-        from: moduleSpecifier,
+        category,
         isTypeOnly,
         names,
+        resolvedTo,
+        specifier,
       })
       continue
     }
 
+    const category = categorizeSpecifier(specifier) ?? 'external'
+    const resolvedTo =
+      category === 'internal' ? resolveInternalImport(filePath, specifier, filePathSet) : undefined
+
     reExports.push({
-      from: moduleSpecifier,
+      category,
       isTypeOnly,
       names: ['*'],
+      resolvedTo,
+      specifier,
     })
   }
 
   return reExports
+}
+
+function deriveDirectories(filePaths: string[]): DirectoryNode[] {
+  const directories: DirectoryNode[] = []
+  const seenDirectories = new Set<string>()
+
+  for (const filePath of filePaths) {
+    const directoryPath = path.posix.dirname(filePath)
+    if (directoryPath === '.') {
+      continue
+    }
+
+    const segments = directoryPath.split('/')
+    let currentPath = ''
+
+    for (const segment of segments) {
+      currentPath = currentPath === '' ? segment : `${currentPath}/${segment}`
+      if (seenDirectories.has(currentPath)) {
+        continue
+      }
+
+      seenDirectories.add(currentPath)
+      directories.push({ name: segment, path: currentPath })
+    }
+  }
+
+  return directories.toSorted((left, right) => left.path.localeCompare(right.path))
+}
+
+function collectExternalDependencies(files: Record<string, FileMetadata>): ExternalDependency[] {
+  const seen = new Map<string, ExternalDependency>()
+
+  for (const fileMetadata of Object.values(files)) {
+    for (const fileImport of fileMetadata.imports) {
+      if (fileImport.category === 'internal') {
+        continue
+      }
+
+      const dependencyName = getExternalDependencyName(fileImport.specifier)
+      if (dependencyName === undefined || seen.has(dependencyName)) {
+        continue
+      }
+
+      seen.set(dependencyName, {
+        isBuiltin: fileImport.category === 'builtin',
+        name: dependencyName,
+      })
+    }
+
+    for (const fileReExport of fileMetadata.reExports) {
+      if (fileReExport.category === 'internal') {
+        continue
+      }
+
+      const dependencyName = getExternalDependencyName(fileReExport.specifier)
+      if (dependencyName === undefined || seen.has(dependencyName)) {
+        continue
+      }
+
+      seen.set(dependencyName, {
+        isBuiltin: fileReExport.category === 'builtin',
+        name: dependencyName,
+      })
+    }
+  }
+
+  return [...seen.values()].toSorted((left, right) => left.name.localeCompare(right.name))
 }
 
 export function extractProject(tsconfigPath: string): ExtractOutput {
@@ -265,24 +454,37 @@ export function extractProject(tsconfigPath: string): ExtractOutput {
     tsConfigFilePath: tsconfigPath,
   })
 
-  const files = project
+  const sourceFiles = project
     .getSourceFiles()
     .filter((sourceFile) => isIncludedSourceFile(sourceFile.getFilePath()))
     .toSorted((left, right) => left.getFilePath().localeCompare(right.getFilePath()))
-    .map((sourceFile) => {
+
+  const filePaths = sourceFiles.map((sourceFile) =>
+    toPosixPath(path.relative(projectRoot, sourceFile.getFilePath())),
+  )
+  const filePathSet = new Set(filePaths)
+
+  const files: Record<string, FileMetadata> = Object.fromEntries(
+    sourceFiles.map((sourceFile) => {
       const relativePath = toPosixPath(path.relative(projectRoot, sourceFile.getFilePath()))
 
       const fileMetadata: FileMetadata = {
         exports: extractExports(sourceFile),
-        imports: extractImports(sourceFile),
+        imports: extractImports(sourceFile, relativePath, filePathSet),
         path: relativePath,
-        reExports: extractReExports(sourceFile),
+        reExports: extractReExports(sourceFile, relativePath, filePathSet),
       }
 
       return [relativePath, fileMetadata] as const
-    })
+    }),
+  )
+
+  const directories = deriveDirectories(filePaths)
+  const externalDependencies = collectExternalDependencies(files)
 
   return {
-    files: Object.fromEntries(files),
+    directories,
+    externalDependencies,
+    files,
   }
 }

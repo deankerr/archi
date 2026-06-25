@@ -7,16 +7,12 @@ import { buildCytoInput, renderCytoHtml } from './cyto'
 import { extractProject } from './extract'
 
 type CommandOptions = {
-  out?: string
+  output?: string
   tsconfig?: string
+  type?: 'cyto' | 'json'
 }
 
-async function writeOutput(content: string, outputPath?: string): Promise<void> {
-  if (outputPath === undefined || outputPath === '') {
-    process.stdout.write(`${content}\n`)
-    return
-  }
-
+async function writeOutput(content: string, outputPath: string): Promise<void> {
   const absoluteOutputPath = path.resolve(outputPath)
   await mkdir(path.dirname(absoluteOutputPath), { recursive: true })
   await Bun.write(absoluteOutputPath, `${content}\n`)
@@ -38,66 +34,49 @@ function resolveTsconfigPath(projectPath: string, tsconfigOption?: string): stri
   return path.resolve(projectPath, 'tsconfig.json')
 }
 
-function resolveCytoOutputPath(projectPath: string, outputPath?: string): string {
-  if (outputPath !== undefined && outputPath !== '') {
-    return outputPath
+function resolveOutputPath(
+  projectPath: string,
+  type: 'cyto' | 'json',
+  outputOption?: string,
+): string {
+  if (outputOption !== undefined && outputOption !== '') {
+    return outputOption
   }
 
-  return `./output/${resolveProjectName(projectPath)}-cyto.html`
+  const projectName = resolveProjectName(projectPath)
+
+  return type === 'json' ? `./output/${projectName}.json` : `./output/${projectName}-cyto.html`
 }
 
-function resolveJsonOutputPath(projectPath: string, outputPath?: string): string {
-  if (outputPath !== undefined && outputPath !== '') {
-    return outputPath
-  }
-
-  return `./output/${resolveProjectName(projectPath)}-cyto.json`
-}
-
-function createCytoInputForProject(projectPath: string, options: CommandOptions) {
+async function runCommand(projectPath: string, options: CommandOptions): Promise<void> {
+  const type = options.type ?? 'cyto'
   const resolvedProjectPath = resolveProjectPath(projectPath)
-  const projectName = resolveProjectName(resolvedProjectPath)
   const tsconfigPath = resolveTsconfigPath(resolvedProjectPath, options.tsconfig)
+  const extraction = extractProject(tsconfigPath)
+  const outputPath = resolveOutputPath(resolvedProjectPath, type, options.output)
 
-  return buildCytoInput(extractProject(tsconfigPath), projectName)
-}
+  if (type === 'json') {
+    const json = JSON.stringify(extraction, null, 2)
+    await writeOutput(json, outputPath)
+    return
+  }
 
-async function jsonAction(projectPath: string, options: CommandOptions): Promise<void> {
-  const resolvedProjectPath = resolveProjectPath(projectPath)
-  const cytoInput = createCytoInputForProject(resolvedProjectPath, options)
-  const json = JSON.stringify(cytoInput, null, 2)
-  const outputPath = resolveJsonOutputPath(resolvedProjectPath, options.out)
-
-  await writeOutput(json, outputPath)
-}
-
-async function cytoAction(projectPath: string, options: CommandOptions): Promise<void> {
-  const resolvedProjectPath = resolveProjectPath(projectPath)
-  const cytoInput = createCytoInputForProject(resolvedProjectPath, options)
+  const projectName = resolveProjectName(resolvedProjectPath)
+  const cytoInput = buildCytoInput(extraction, projectName)
   const html = await renderCytoHtml(cytoInput)
-  const outputPath = resolveCytoOutputPath(resolvedProjectPath, options.out)
-
   await writeOutput(html, outputPath)
 }
 
 function createProgram(): Command {
   const program = new Command()
 
-  program.name('archi')
-
   program
-    .command('json')
-    .argument('<project-path>')
+    .name('archi')
+    .argument('<project-path>', 'path to the project to analyze')
+    .option('--type <type>', 'output type: cyto or json', 'cyto')
+    .option('--output <path>', 'output file path')
     .option('--tsconfig <path>', 'path to tsconfig.json (default: <project-path>/tsconfig.json)')
-    .option('--out <path>', 'write JSON to file (default: ./output/<project-name>-cyto.json)')
-    .action(jsonAction)
-
-  program
-    .command('cyto')
-    .argument('<project-path>')
-    .option('--tsconfig <path>', 'path to tsconfig.json (default: <project-path>/tsconfig.json)')
-    .option('--out <path>', 'write HTML to file (default: ./output/<project-name>-cyto.html)')
-    .action(cytoAction)
+    .action(runCommand)
 
   return program
 }

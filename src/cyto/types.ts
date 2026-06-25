@@ -1,6 +1,6 @@
-export type CytoNodeType = 'directory' | 'external' | 'file'
+export type CytoNodeType = 'directory' | 'file'
 
-export type CytoEdgeKind = 'type-only' | 'value'
+export type CytoEdgeKind = 'reexport' | 'type-only' | 'value'
 
 export type CytoNode = {
   data: {

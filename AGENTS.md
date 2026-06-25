@@ -1,32 +1,31 @@
 # archi
 
-Typescript project module and architecture explorer, using `ts-morph`.
+Typescript project architecture explorer and visualizer.
 
-- Organse the project neatly into modules, allowing for different visualizations to be added over time.
-- `src/index.ts` should export the `commander` CLI surface only.
+- Use `bun run check` to type check, lint, auto-fix, and format the entire project in <1 sec with `oxlint`, `oxlint-tsgolint`, and `oxfmt`.
 
 ## Project structure
 
-- Keep extraction renderer-agnostic. `src/extract.ts` should only know how to produce the base project data.
-- Each output type or visualization lives in its own top-level directory under `src/`, using the output name directly.
-- The Cytoscape-based HTML renderer lives in `src/cyto/`.
-- `json` output should emit the exact typed data structure passed to `cyto`, pretty-printed.
-- Keep the CLI in `src/cli.ts`, delegating to output modules instead of embedding renderer logic there.
+- `index.ts` Entrypoint
+- `cli.ts` Orchestration using `commander`
+- `extract.ts` Build a rich, renderer-agnostic representation of the target project structure using `ts-morph`.
+- `cyto/` HTML graph visualizaion using `cytoscape`, `dagre`
 
-## Commands
+## CLI
 
-- Use `bun run check` to type check, lint, auto-fix, and format the entire project in <1 sec with `oxlint`, `oxlint-tsgolint`, and `oxfmt`.
+`archi /path/to/project [--type {cyto|json}] [--output /path/to/output]`
+
+- Project path should contain `tsconfig.json`
+- `json`: pretty-printed raw extraction data
+- `cyto` (default): consumes extractions data to produce a single HTML page as output
+- output to `./output/` by default
 
 ## Extraction
 
 - Use ts-morph Project, add source files from the tsconfig
 - Skip node_modules, .d.ts files, and \*.test.ts files
-- For class declarations that extend EventEmitter<X>, extract the type argument X as "eventMap"
 - For classes, list only public (or no modifier) method names, not private/protected
-- Imports: resolve "from" as written in source (do not resolve to absolute path)
-- If a file has no exports and no imports, still include it
-- Output paths relative to the project root (the directory containing tsconfig.json)
-- The output should be valid pretty-printed JSON
+- Re-exports must maintain awareness of the re-export's source file.
 
 ## Bun
 
